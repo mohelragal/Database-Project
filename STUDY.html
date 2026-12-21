@@ -1,0 +1,49 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>STRIDE • Discussion practice</title>
+<style>body{margin:0 auto;max-width:790px;padding:24px;background:#f7f8fa;color:#172029;font:17px/1.55 'Segoe UI',sans-serif}header{background:#15191f;color:white;padding:24px;border-radius:20px}h1{margin:0;color:#c7fa59;letter-spacing:-1px}h2{margin:36px 0 8px;line-height:1.2}details,section{border:1px solid #dde1e5;background:white;border-radius:12px;padding:16px;margin:10px 0}summary{cursor:pointer;font-weight:650}code,pre{background:#e7ecf0;padding:3px;border-radius:4px}pre{overflow:auto;padding:14px;font-size:14px}button,select{padding:10px;border:1px solid #aaa;border-radius:8px;background:white;font:inherit;margin:4px}button{background:#c7fa59;cursor:pointer}output{display:block;font-weight:600;margin-top:14px}li{margin:10px 0}</style>
+<header><h1>STRIDE / Study guide</h1>Explain a customer action, trace the code and predict what changes in MySQL.</header>
+<h2>1. Explain the project in 30 seconds</h2>
+<p>Stride sells shoes and slides in Egyptian pounds. A product has several sizes. Customers choose a size, add pairs to a cart and simulate payment. Admins manage products, deliveries, discounts and reports. MySQL keeps the records consistent even when a payment fails.</p>
+<h2>2. Follow a click through the code</h2>
+<ol><li><b>View the shop.</b> The browser sends GET /. In <code>app.py</code>, <code>identify()</code> loads the session user. The <code>shop()</code> route reads products and sizes and renders shop.html. The server sends HTML with CSS and inline vector drawings.</li>
+<li><b>Choose EU 42.</b> The option value is a variant ID. POST /cart reaches <code>cart()</code>. It takes the buyer ID from the session, checks stock and inserts or updates the cart row. The browser follows a redirect to /cart.</li>
+<li><b>Pay.</b> POST /pay calls <code>checkout()</code> in db.py. <code>db.begin()</code> starts the transaction. <code>basket()</code> joins cart, variants and products with FOR UPDATE to lock the records and get current prices and stock. The server checks the discount and creates a sale.</li>
+<li><b>Update stock.</b> Each line insertion runs the SQL <code>sell</code> trigger. A successful payment clears the cart and commits. A thrown error rolls back the entire transaction. Orders reads the totals view and shows the customer's receipt.</li></ol>
+<h2>3. Predict the outcome</h2>
+<section>Omar starts with one PUMA Speedcat OG EU 42 in his cart. There are nine in stock. Each attempt below starts from this same state and is independent of your store.<p>
+<label>Pairs <select id=qty><option>1</option><option>2</option><option>10</option></select></label>
+<label>Promo <select id=promo><option>STRIDE10</option><option>None</option><option>SPRING</option></select></label>
+<label>Payment <select id=pay><option>Approve</option><option>Decline</option></select></label></p>
+<button id=go>Show result</button><output id=result aria-live=polite></output></section>
+<script>
+const get=id=>document.getElementById(id)
+get('go').onclick=()=>{
+ const n=Number(get('qty').value),p=get('promo').value
+ const failure=p==='SPRING'?'Code inactive':n>9?'Insufficient stock':get('pay').value==='Decline'?'Payment declined':''
+ get('result').textContent=failure?failure+'. No new sale. Stock stays at 9 and the cart is unchanged.':
+ 'Committed. EGP '+(n*(p==='STRIDE10'?1305:1450)).toLocaleString('en-US')+' paid. Stock is '+(9-n)+'. Cart is empty.'
+}
+</script>
+<p>For the ten-pair example, assume stock fell after the customer added the pairs. The website also checks availability when adding to the cart.</p>
+<h2>4. Read the SQL</h2>
+<pre>SELECT p.title, v.size, v.stock
+FROM products p JOIN variants v ON p.id = v.product
+WHERE v.stock &lt;= v.minimum
+ORDER BY v.stock;</pre>
+<p>The JOIN connects the style to each size. WHERE retains low stock. ORDER BY puts empty sizes first. Find the same rule in the inventory display.</p>
+<pre>SELECT buyer, SUM(net) / 100.0 AS spent_egp
+FROM totals
+GROUP BY buyer
+ORDER BY SUM(net) DESC;</pre>
+<p>The view returns one row per sale. Grouping combines those receipts per buyer. Dividing by 100 converts piastres to EGP. Starting from the original seed, Omar spent EGP 4,465 and Mona spent EGP 550.</p>
+<h2>5. Practise aloud before revealing each answer</h2>
+<details><summary>Why have products and variants?</summary>All sizes share the product name, price and supplier. Each variant holds one size, quantity and low threshold. UNIQUE(product,size) prevents two rows for the same size of a style.</details>
+<details><summary>How do you prove 1NF, 2NF and 3NF?</summary>Each value is atomic. In cart, quantity depends on both buyer and variant. In sale_items, quantity and transaction price depend on both sale and variant. Supplier names live in suppliers, so the product table avoids a transitive dependency through supplier ID.</details>
+<details><summary>What is the difference between DDL and DML?</summary>DDL defines tables, keys, triggers and views. DML changes the records. The sample INSERT and UPDATE statements in database_DML.sql also fire the triggers.</details>
+<details><summary>How can two users want the last pair?</summary>Both carts can hold it. SELECT FOR UPDATE locks the relevant rows. After one checkout commits, the next must check current stock. If MySQL cannot get the lock, that checkout fails and can be retried.</details>
+<details><summary>What happens when payment fails after a stock change?</summary>The sale and lines were uncommitted. ROLLBACK reverses those writes and their stock triggers. The original cart remains.</details>
+<details><summary>What stops double delivery?</summary>The receive_once trigger checks the previous timestamp. A second confirmation raises an error before restock can add the quantity again.</details>
+<details><summary>Why store a historical rate and price?</summary>The promo percentage and product price can change. The receipt uses sales.rate and sale_items.price, so past totals stay fixed. The receipt_names table stores product names as they were at checkout.</details>
+<details><summary>How does the server restrict admin actions?</summary>Registration creates customers only. A signed Flask session cookie contains the user ID. The server reloads the role and checks it before serving admin pages or processing admin actions. Hiding navigation alone would be insufficient.</details>
+<details><summary>Why use a LEFT JOIN for promo usage?</summary>It includes codes with zero orders. COUNT(t.id) counts only matched sales. COUNT(*) would count the unmatched placeholder row too.</details>
+<details><summary>What limitations should you mention?</summary>Payment is simulated, orders are for pickup and the site is local. The session signing key changes after a restart. Paid lines are treated as permanent by the app. Direct manual edits outside the app can break stock history.</details>
+<details><summary>How do product photos work?</summary>The product_photos table has one row at most per product. A LEFT JOIN keeps custom products visible even without a picture. The page uses the filename to load a local image, or draws the original illustration when no photo exists. An admin can replace a photo without changing the product ID or previous receipts.</details><details><summary>What happens when an admin removes a product?</summary>Removal sets products.archived_at to the current UTC time. Active product queries filter on archived_at IS NULL. Checkout locks and rechecks the product so a stale cart cannot buy a removed product. Restore clears the timestamp. Foreign keys and order history remain intact.</details></html>
